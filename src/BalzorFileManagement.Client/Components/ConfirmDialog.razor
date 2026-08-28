@@ -1,0 +1,85 @@
+@if (IsOpen)
+{
+    <div class="modal fade show d-block" tabindex="-1" style="background-color: rgba(0, 0, 0, 0.5);">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content shadow">
+                <div class="modal-header @(IsDanger ? "bg-danger text-white" : "bg-primary text-white") py-2">
+                    <h5 class="modal-title fs-6">
+                        <i class="bi @(IsDanger ? "bi-exclamation-triangle" : "bi-info-circle") me-2"></i>@Title
+                    </h5>
+                    <button type="button" class="btn-close @(IsDanger ? "btn-close-white" : "btn-close-white")" @onclick="CancelAsync" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body py-4">
+                    <p class="mb-0">@Message</p>
+                </div>
+                <div class="modal-footer py-2">
+                    <button type="button" class="btn btn-secondary btn-sm" @onclick="CancelAsync">
+                        @CancelText
+                    </button>
+                    <button type="button" class="btn @(IsDanger ? "btn-danger" : "btn-primary") btn-sm" @onclick="ConfirmAsync">
+                        @ConfirmText
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>
+    /// モーダルが開いているかどうかを取得または設定します。
+    /// </summary>
+    [Parameter] public bool IsOpen { get; set; }
+
+    /// <summary>
+    /// モーダルのタイトルを取得または設定します。
+    /// </summary>
+    [Parameter] public string Title { get; set; } = "確認";
+
+    /// <summary>
+    /// モーダルのメッセージ本文を取得または設定します。
+    /// </summary>
+    [Parameter] public string Message { get; set; } = "よろしいですか？";
+
+    /// <summary>
+    /// 確定ボタンのテキストを取得または設定します。
+    /// </summary>
+    [Parameter] public string ConfirmText { get; set; } = "OK";
+
+    /// <summary>
+    /// キャンセルボタンのテキストを取得または設定します。
+    /// </summary>
+    [Parameter] public string CancelText { get; set; } = "キャンセル";
+
+    /// <summary>
+    /// 危険な操作（削除等）を表す赤色スタイルを適用するかどうかを取得または設定します。
+    /// </summary>
+    [Parameter] public bool IsDanger { get; set; }
+
+    /// <summary>
+    /// 確定時のコールバックイベントです。
+    /// </summary>
+    [Parameter] public EventCallback OnConfirmed { get; set; }
+
+    /// <summary>
+    /// キャンセル時のコールバックイベントです。
+    /// </summary>
+    [Parameter] public EventCallback OnCancelled { get; set; }
+
+    /// <summary>
+    /// 確定ボタンクリック時のハンドラーです。
+    /// </summary>
+    private async Task ConfirmAsync()
+    {
+        await OnConfirmed.InvokeAsync();
+    }
+
+    /// <summary>
+    /// キャンセルボタンクリック時のハンドラーです。
+    /// </summary>
+    private async Task CancelAsync()
+    {
+        await OnCancelled.InvokeAsync();
+    }
+}
+

@@ -1,0 +1,227 @@
+@using BalzorFileManagement.Shared.Models
+@using Markdig
+@inject IFileApiClient FileApiClient
+
+@if (IsOpen && FileItem != null)
+{
+    <div class="modal fade show d-block" tabindex="-1" style="background-color: rgba(0, 0, 0, 0.6);">
+        <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content shadow-lg">
+                <!-- モーダルヘッダー -->
+                <div class="modal-header bg-dark text-white py-2 d-flex justify-content-between align-items-center">
+                    <div class="d-flex align-items-center text-truncate" style="max-width: 60%;">
+                        <i class="bi @GetModalHeaderIcon() me-2 text-warning fs-5"></i>
+                        <h5 class="modal-title fs-6 text-truncate mb-0">@FileItem.Name</h5>
+                        @if (FileItem.IsMarkdown)
+                        {
+                            <span class="badge bg-info text-dark ms-2">Markdown Viewer</span>
+                        }
+                    </div>
+
+                    <div class="d-flex align-items-center gap-2">
+                        <!-- Markdownの場合の「プレビュー / Raw」切り替えタブ -->
+                        @if (FileItem.IsMarkdown && !_isLoading && string.IsNullOrEmpty(_errorMessage))
+                        {
+                            <div class="btn-group btn-group-sm" role="group">
+                                <button type="button" class="btn @(_isMarkdownRenderMode ? "btn-primary" : "btn-outline-light")" @onclick="() => _isMarkdownRenderMode = true">
+                                    <i class="bi bi-eye me-1"></i>プレビュー
+                                </button>
+                                <button type="button" class="btn @(!_isMarkdownRenderMode ? "btn-primary" : "btn-outline-light")" @onclick="() => _isMarkdownRenderMode = false">
+                                    <i class="bi bi-code me-1"></i>Raw
+                                </button>
+                            </div>
+                        }
+                        <button type="button" class="btn-close btn-close-white" @onclick="CloseAsync" aria-label="閉じる"></button>
+                    </div>
+                </div>
+
+                <!-- モーダル本文 -->
+                <div class="modal-body p-3 bg-light" style="min-height: 350px; max-height: 75vh; overflow-y: auto;">
+                    @if (_isLoading)
+                    {
+                        <div class="py-5 text-center">
+                            <div class="spinner-border text-primary" role="status">
+                                <span class="visually-hidden">読み込み中...</span>
+                            </div>
+                            <p class="text-muted mt-2">プレビューを読み込んでいます...</p>
+                        </div>
+                    }
+                    else if (!string.IsNullOrEmpty(_errorMessage))
+                    {
+                        <div class="alert alert-warning my-4">
+                            <i class="bi bi-exclamation-circle me-2"></i>@_errorMessage
+                        </div>
+                    }
+                    else if (FileItem.IsMarkdown)
+                    {
+                        <!-- Markdown ビューアー表示 -->
+                        @if (_isMarkdownRenderMode)
+                        {
+                            <div class="markdown-body bg-white p-4 rounded shadow-sm border text-start">
+                                @((MarkupString)_markdownHtml)
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="text-start bg-white p-3 rounded border font-monospace small" style="white-space: pre-wrap; word-break: break-all; max-height: 65vh; overflow-y: auto;">
+                                @_textContent
+                            </div>
+                        }
+                    }
+                    else if (FileItem.IsImage)
+                    {
+                        <!-- 画像プレビュー -->
+                        <div class="d-flex justify-content-center align-items-center py-2">
+                            <img src="@_previewUrl" alt="@FileItem.Name" class="img-fluid rounded shadow-sm" style="max-height: 65vh; object-fit: contain;" />
+                        </div>
+                    }
+                    else if (FileItem.IsText)
+                    {
+                        <!-- 一般テキスト / ソースコードプレビュー -->
+                        <div class="text-start bg-white p-3 rounded border font-monospace small" style="white-space: pre-wrap; word-break: break-all; max-height: 65vh; overflow-y: auto;">
+                            @_textContent
+                        </div>
+                    }
+                    else if (FileItem.IsPdf)
+                    {
+                        <!-- PDF プレビュー -->
+                        <iframe src="@_previewUrl" style="width: 100%; height: 65vh; border: none;" title="@FileItem.Name"></iframe>
+                    }
+                    else
+                    {
+                        <div class="py-5 text-center text-muted">
+                            <i class="bi bi-file-earmark display-3 d-block mb-3"></i>
+                            <p>このファイル形式のインラインプレビューはサポートされていません。</p>
+                            <a href="@FileApiClient.GetDownloadUrl(FileItem.RelativePath)" class="btn btn-outline-primary btn-sm" download>
+                                <i class="bi bi-download me-1"></i>ファイルをダウンロードして表示
+                            </a>
+                        </div>
+                    }
+                </div>
+
+                <!-- モーダルフッター -->
+                <div class="modal-footer py-2 bg-white d-flex justify-content-between">
+                    <div class="small text-muted">
+                        <span>サイズ: @FileItem.FormattedSize</span>
+                        <span class="ms-3">更新日時: @FileItem.LastModified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss")</span>
+                    </div>
+                    <div>
+                        <a href="@FileApiClient.GetDownloadUrl(FileItem.RelativePath)" class="btn btn-primary btn-sm me-2" download>
+                            <i class="bi bi-download me-1"></i>ダウンロード
+                        </a>
+                        <button type="button" class="btn btn-secondary btn-sm" @onclick="CloseAsync">
+                            閉じる
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>
+    /// モーダルが開いているかどうかを取得または設定します。
+    /// </summary>
+    [Parameter] public bool IsOpen { get; set; }
+
+    /// <summary>
+    /// プレビュー対象のファイル情報項目を取得または設定します。
+    /// </summary>
+    [Parameter] public FileItemDto? FileItem { get; set; }
+
+    /// <summary>
+    /// モーダルが閉じられた時のコールバックイベントです。
+    /// </summary>
+    [Parameter] public EventCallback OnClosed { get; set; }
+
+    private bool _isLoading = false;
+    private string? _errorMessage;
+    private string? _textContent;
+    private string _markdownHtml = string.Empty;
+    private bool _isMarkdownRenderMode = true;
+    private string? _previewUrl;
+    private string? _loadedPath;
+
+    private static readonly MarkdownPipeline _markdownPipeline = new MarkdownPipelineBuilder()
+        .UseAdvancedExtensions()
+        .UseEmojiAndSmiley()
+        .Build();
+
+    /// <summary>
+    /// パラメーター変更時にプレビュー内容を読み込みます。
+    /// </summary>
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsOpen && FileItem != null && _loadedPath != FileItem.RelativePath)
+        {
+            _loadedPath = FileItem.RelativePath;
+            _isMarkdownRenderMode = true;
+            await LoadPreviewAsync();
+        }
+    }
+
+    /// <summary>
+    /// プレビューコンテンツを読み込みます。
+    /// </summary>
+    private async Task LoadPreviewAsync()
+    {
+        if (FileItem == null) return;
+
+        _isLoading = true;
+        _errorMessage = null;
+        _textContent = null;
+        _markdownHtml = string.Empty;
+        _previewUrl = FileApiClient.GetViewUrl(FileItem.RelativePath);
+
+        try
+        {
+            if (FileItem.IsText || FileItem.IsMarkdown)
+            {
+                var textDto = await FileApiClient.GetTextFileContentAsync(FileItem.RelativePath);
+                if (textDto != null)
+                {
+                    _textContent = textDto.Content;
+
+                    if (FileItem.IsMarkdown)
+                    {
+                        _markdownHtml = Markdown.ToHtml(textDto.Content ?? string.Empty, _markdownPipeline);
+                    }
+                }
+                else
+                {
+                    _errorMessage = "ファイルの読み込みに失敗しました。";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"プレビュー取得エラー: {ex.Message}";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    /// <summary>
+    /// ヘッダーのアイコンクラス名を取得します。
+    /// </summary>
+    private string GetModalHeaderIcon()
+    {
+        if (FileItem == null) return "bi-file-earmark";
+        if (FileItem.IsMarkdown) return "bi-markdown";
+        if (FileItem.IsImage) return "bi-image";
+        if (FileItem.IsPdf) return "bi-file-pdf";
+        return "bi-file-text";
+    }
+
+    /// <summary>
+    /// モーダルを閉じます。
+    /// </summary>
+    private async Task CloseAsync()
+    {
+        _loadedPath = null;
+        await OnClosed.InvokeAsync();
+    }
+}

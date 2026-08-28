@@ -1,0 +1,641 @@
+@page "/"
+@using BalzorFileManagement.Client.Radzen.Dialogs
+@using global::Radzen
+@using global::Radzen.Blazor
+@inject IFileApiClient FileApiClient
+@inject DialogService DialogService
+@inject NotificationService NotificationService
+@inject IJSRuntime JSRuntime
+@inject ILogger<Home> Logger
+
+<PageTitle>サーバーファイル管理 (Radzen UI)</PageTitle>
+
+<div class="container-fluid py-2 position-relative" 
+     @ondragenter="HandleDragEnter" 
+     @ondragover="HandleDragOver" 
+     @ondragleave="HandleDragLeave">
+
+    <!-- ドラッグ＆ドロップ オーバーレイ表示 -->
+    @if (_isDragOver)
+    {
+        <div class="position-fixed top-0 start-0 w-100 h-100 d-flex flex-column justify-content-center align-items-center bg-dark bg-opacity-75 text-white" 
+             style="z-index: 1050; pointer-events: none;">
+            <RadzenIcon Icon="cloud_upload" Style="font-size: 5rem; color: var(--rz-primary);" />
+            <h3 class="mt-3">ファイルをドロップしてアップロード</h3>
+            <p class="text-light">現在のフォルダーにアップロードされます</p>
+        </div>
+    }
+
+    <!-- 1. メインツールバー -->
+    <RadzenCard Class="rz-p-3 rz-mb-3 shadow-sm">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <!-- 左側: タイトル & パンくず -->
+            <div class="d-flex align-items-center gap-2">
+                <RadzenButton Icon="arrow_upward" 
+                              ButtonStyle="ButtonStyle.Light" 
+                              Size="ButtonSize.Small" 
+                              Click="GoToParentFolderAsync" 
+                              Disabled="@(_currentFolder == null || string.IsNullOrEmpty(_currentFolder.CurrentPath) || _isLoading)" 
+                              title="上の階層へ" />
+
+                <!-- パンくずリスト -->
+                <nav aria-label="breadcrumb" class="mb-0">
+                    <ol class="breadcrumb mb-0 align-items-center">
+                        <li class="breadcrumb-item">
+                            <a href="javascript:void(0)" @onclick="() => NavigateToFolderAsync(string.Empty)" class="text-decoration-none fw-bold">
+                                <i class="bi bi-hdd me-1"></i>ルート
+                            </a>
+                        </li>
+                        @if (_breadcrumbs.Count > 0)
+                        {
+                            @for (int i = 0; i < _breadcrumbs.Count; i++)
+                            {
+                                var crumb = _breadcrumbs[i];
+                                var isLast = i == _breadcrumbs.Count - 1;
+                                if (isLast)
+                                {
+                                    <li class="breadcrumb-item active fw-semibold" aria-current="page">@crumb.Name</li>
+                                }
+                                else
+                                {
+                                    <li class="breadcrumb-item">
+                                        <a href="javascript:void(0)" @onclick="() => NavigateToFolderAsync(crumb.Path)" class="text-decoration-none">
+                                            @crumb.Name
+                                        </a>
+                                    </li>
+                                }
+                            }
+                        }
+                    </ol>
+                </nav>
+            </div>
+
+            <!-- 右側: アクションボタングループ -->
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <!-- 検索バー -->
+                <RadzenFormField Text="検索" Variant="Variant.Outlined" Style="width: 200px;" Size="FormFieldSize.Small">
+                    <RadzenTextBox @bind-Value="_searchKeyword" @bind-Value:event="oninput" Placeholder="ファイル名..." />
+                </RadzenFormField>
+
+                <!-- ビュー切り替え (リスト / グリッド) -->
+                <RadzenSelectBar @bind-Value="_viewMode" TValue="string" Size="ButtonSize.Small">
+                    <Items>
+                        <RadzenSelectBarItem Value="@("list")" Icon="view_list" title="リスト表示" />
+                        <RadzenSelectBarItem Value="@("grid")" Icon="grid_view" title="サムネイルグリッド表示" />
+                    </Items>
+                </RadzenSelectBar>
+
+                <!-- 新規フォルダー作成ボタン -->
+                <RadzenButton Icon="create_new_folder" Text="新規フォルダー" ButtonStyle="ButtonStyle.Primary" Size="ButtonSize.Small" Click="OpenCreateFolderDialogAsync" />
+
+                <!-- ファイルアップロードボタン -->
+                <div class="position-relative d-inline-block">
+                    <RadzenButton Icon="cloud_upload" Text="アップロード" ButtonStyle="ButtonStyle.Success" Size="ButtonSize.Small" />
+                    <InputFile OnChange="HandleFileSelectedAsync" multiple class="position-absolute top-0 start-0 opacity-0 w-100 h-100" style="cursor: pointer;" />
+                </div>
+
+                <!-- 更新ボタン -->
+                <RadzenButton Icon="refresh" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.Small" Click="() => LoadFolderAsync(_currentFolder?.CurrentPath)" Disabled="@_isLoading" title="再読み込み" />
+            </div>
+        </div>
+    </RadzenCard>
+
+    <!-- アップロード中のプログレス -->
+    @if (_isUploading)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Info" ShowIcon="true" Variant="Variant.Flat" Class="rz-mb-3">
+            <div class="d-flex align-items-center">
+                <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" Size="ProgressBarCircularSize.Small" Class="me-2" />
+                <span>ファイルをアップロード中... (@_uploadProgressText)</span>
+            </div>
+        </RadzenAlert>
+    }
+
+    <!-- 一括操作アクションバー (選択項目がある場合) -->
+    @if (_selectedItems.Count > 0)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Primary" Variant="Variant.Flat" Class="rz-mb-3 rz-p-2">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="d-flex align-items-center">
+                    <RadzenBadge BadgeStyle="BadgeStyle.Primary" Text="@($"{_selectedItems.Count} 件選択中")" IsPill="true" Class="me-2" />
+                </div>
+                <div class="d-flex gap-2">
+                    <RadzenButton Icon="archive" Text="ZIP一括ダウンロード" ButtonStyle="ButtonStyle.Info" Size="ButtonSize.Small" Click="DownloadSelectedAsZipAsync" Disabled="@_isProcessingBatch" />
+                    <RadzenButton Icon="delete" Text="選択項目を一括削除" ButtonStyle="ButtonStyle.Danger" Size="ButtonSize.Small" Click="OpenBatchDeleteConfirmAsync" Disabled="@_isProcessingBatch" />
+                    <RadzenButton Text="選択解除" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.Small" Click="ClearSelection" />
+                </div>
+            </div>
+        </RadzenAlert>
+    }
+
+    <!-- 2. コンテンツ表示 (リスト または グリッド) -->
+    @if (_isLoading)
+    {
+        <RadzenCard Class="text-center py-5 shadow-sm">
+            <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" Size="ProgressBarCircularSize.Medium" />
+            <p class="text-muted mt-3 mb-0">読み込んでいます...</p>
+        </RadzenCard>
+    }
+    else if (DisplayedItems.Count == 0)
+    {
+        <RadzenCard Class="text-center py-5 shadow-sm text-muted">
+            <RadzenIcon Icon="inbox" Style="font-size: 4rem; color: var(--rz-text-secondary-color);" />
+            <p class="mt-2 mb-0">@(string.IsNullOrEmpty(_searchKeyword) ? "このフォルダーは空です。" : "条件に一致する項目が見つかりませんでした。")</p>
+        </RadzenCard>
+    }
+    else if (_viewMode == "list")
+    {
+        <!-- Radzen DataGrid によるリスト表示 -->
+        <RadzenCard Class="rz-p-0 shadow-sm">
+            <RadzenDataGrid Data="@DisplayedItems" TItem="FileItemDto" AllowSorting="true" Style="border: none;" GridLines="DataGridGridLines.Horizontal">
+                <Columns>
+                    <!-- 選択チェックボックス列 -->
+                    <RadzenDataGridColumn TItem="FileItemDto" Width="45px" Sortable="false" TextAlign="TextAlign.Center">
+                        <HeaderTemplate>
+                            <RadzenCheckBox TValue="bool" Value="@IsAllSelected" Change="@ToggleSelectAll" />
+                        </HeaderTemplate>
+                        <Template Context="item">
+                            <RadzenCheckBox TValue="bool" Value="@_selectedItems.Contains(item.RelativePath)" Change="@(() => ToggleItemSelection(item.RelativePath))" @onclick:stopPropagation="true" />
+                        </Template>
+                    </RadzenDataGridColumn>
+
+                    <!-- 名前列 -->
+                    <RadzenDataGridColumn TItem="FileItemDto" Property="Name" Title="名前" SortOrder="SortOrder.Ascending">
+                        <Template Context="item">
+                            <div class="d-flex align-items-center" style="cursor: pointer;" @onclick="() => HandleItemClickAsync(item)">
+                                @if (item.IsDirectory)
+                                {
+                                    <RadzenIcon Icon="folder" Style="color: #f59e0b; font-size: 1.5rem;" Class="me-2" />
+                                    <span class="fw-semibold text-primary">@item.Name</span>
+                                }
+                                else if (item.IsMarkdown)
+                                {
+                                    <i class="bi bi-markdown text-info fs-5 me-2"></i>
+                                    <span>@item.Name</span>
+                                }
+                                else if (item.IsImage)
+                                {
+                                    <RadzenIcon Icon="image" Style="color: #10b981; font-size: 1.5rem;" Class="me-2" />
+                                    <span>@item.Name</span>
+                                }
+                                else if (item.IsPdf)
+                                {
+                                    <RadzenIcon Icon="picture_as_pdf" Style="color: #ef4444; font-size: 1.5rem;" Class="me-2" />
+                                    <span>@item.Name</span>
+                                }
+                                else
+                                {
+                                    <RadzenIcon Icon="description" Style="color: #64748b; font-size: 1.5rem;" Class="me-2" />
+                                    <span>@item.Name</span>
+                                }
+                            </div>
+                        </Template>
+                    </RadzenDataGridColumn>
+
+                    <!-- サイズ列 -->
+                    <RadzenDataGridColumn TItem="FileItemDto" Property="Size" Title="サイズ" Width="120px">
+                        <Template Context="item">
+                            <span class="text-muted small">@(item.IsDirectory ? "-" : item.FormattedSize)</span>
+                        </Template>
+                    </RadzenDataGridColumn>
+
+                    <!-- 更新日時列 -->
+                    <RadzenDataGridColumn TItem="FileItemDto" Property="LastModified" Title="最終更新日時" Width="180px">
+                        <Template Context="item">
+                            <span class="text-muted small">@item.LastModified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss")</span>
+                        </Template>
+                    </RadzenDataGridColumn>
+
+                    <!-- アクションボタングループ列 -->
+                    <RadzenDataGridColumn TItem="FileItemDto" Title="操作" Width="200px" TextAlign="TextAlign.Right" Sortable="false">
+                        <Template Context="item">
+                            <div class="d-flex justify-content-end gap-1" @onclick:stopPropagation="true">
+                                @if (!item.IsDirectory)
+                                {
+                                    @if (item.IsImage || item.IsText || item.IsPdf || item.IsMarkdown)
+                                    {
+                                        <RadzenButton Icon="visibility" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.ExtraSmall" Click="() => OpenViewerDialogAsync(item)" title="プレビュー" />
+                                    }
+                                    <RadzenButton Icon="download" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.ExtraSmall" Click="() => DownloadFileAsync(item)" title="ダウンロード" />
+                                }
+                                <RadzenButton Icon="info" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.ExtraSmall" Click="() => OpenDetailsDialogAsync(item)" title="詳細" />
+                                <RadzenButton Icon="edit" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.ExtraSmall" Click="() => OpenRenameDialogAsync(item)" title="名前変更" />
+                                <RadzenButton Icon="delete" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Outlined" Size="ButtonSize.ExtraSmall" Click="() => OpenDeleteConfirmAsync(item)" title="削除" />
+                            </div>
+                        </Template>
+                    </RadzenDataGridColumn>
+                </Columns>
+            </RadzenDataGrid>
+        </RadzenCard>
+    }
+    else
+    {
+        <!-- サムネイル・カードグリッド表示 -->
+        <div class="row row-cols-2 row-cols-sm-3 row-cols-md-4 row-cols-lg-6 g-3">
+            @foreach (var item in DisplayedItems)
+            {
+                var isSelected = _selectedItems.Contains(item.RelativePath);
+                <div class="col">
+                    <RadzenCard Class="@($"h-100 rz-p-2 position-relative shadow-sm {(isSelected ? "border-primary bg-primary-subtle" : "")}")" 
+                                Style="border: 1px solid var(--rz-border-color);">
+                        <!-- 選択チェックボックス -->
+                        <div class="position-absolute top-0 start-0 m-2" style="z-index: 2;" @onclick:stopPropagation="true">
+                            <RadzenCheckBox TValue="bool" Value="@isSelected" Change="@(() => ToggleItemSelection(item.RelativePath))" />
+                        </div>
+
+                        <!-- サムネイル / アイコン表示 -->
+                        <div class="d-flex justify-content-center align-items-center p-2" 
+                             style="height: 110px; cursor: pointer;" 
+                             @onclick="() => HandleItemClickAsync(item)">
+                            @if (item.IsDirectory)
+                            {
+                                <RadzenIcon Icon="folder" Style="font-size: 4rem; color: #f59e0b;" />
+                            }
+                            else if (item.IsImage)
+                            {
+                                <img src="@FileApiClient.GetViewUrl(item.RelativePath)" alt="@item.Name" class="img-thumbnail border-0 p-0" style="max-height: 90px; max-width: 100%; object-fit: cover;" />
+                            }
+                            else if (item.IsMarkdown)
+                            {
+                                <i class="bi bi-markdown display-4 text-info"></i>
+                            }
+                            else if (item.IsPdf)
+                            {
+                                <RadzenIcon Icon="picture_as_pdf" Style="font-size: 4rem; color: #ef4444;" />
+                            }
+                            else
+                            {
+                                <RadzenIcon Icon="description" Style="font-size: 4rem; color: #64748b;" />
+                            }
+                        </div>
+
+                        <!-- ファイル名 & サイズ -->
+                        <div class="text-center mt-1">
+                            <div class="small fw-semibold text-truncate mb-1" title="@item.Name">@item.Name</div>
+                            <div class="text-muted small mb-2" style="font-size: 0.75rem;">
+                                @(item.IsDirectory ? "フォルダー" : item.FormattedSize)
+                            </div>
+                        </div>
+
+                        <!-- アクションボタン -->
+                        <div class="d-flex justify-content-center gap-1 border-top pt-2" @onclick:stopPropagation="true">
+                            @if (!item.IsDirectory)
+                            {
+                                @if (item.IsImage || item.IsText || item.IsPdf || item.IsMarkdown)
+                                {
+                                    <RadzenButton Icon="visibility" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.ExtraSmall" Click="() => OpenViewerDialogAsync(item)" title="プレビュー" />
+                                }
+                                <RadzenButton Icon="download" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.ExtraSmall" Click="() => DownloadFileAsync(item)" title="ダウンロード" />
+                            }
+                            <RadzenButton Icon="info" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.ExtraSmall" Click="() => OpenDetailsDialogAsync(item)" title="詳細" />
+                            <RadzenButton Icon="edit" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.ExtraSmall" Click="() => OpenRenameDialogAsync(item)" title="名前変更" />
+                            <RadzenButton Icon="delete" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Outlined" Size="ButtonSize.ExtraSmall" Click="() => OpenDeleteConfirmAsync(item)" title="削除" />
+                        </div>
+                    </RadzenCard>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private FolderContentDto? _currentFolder;
+    private bool _isLoading = true;
+    private bool _isUploading = false;
+    private bool _isProcessingBatch = false;
+    private bool _isDragOver = false;
+    private string _uploadProgressText = string.Empty;
+    private string _searchKeyword = string.Empty;
+    private string _viewMode = "list";
+
+    private HashSet<string> _selectedItems = [];
+    private record BreadcrumbItem(string Name, string Path);
+    private List<BreadcrumbItem> _breadcrumbs = [];
+
+    private bool IsAllSelected => DisplayedItems.Count > 0 && DisplayedItems.All(i => _selectedItems.Contains(i.RelativePath));
+
+    private List<FileItemDto> DisplayedItems
+    {
+        get
+        {
+            if (_currentFolder == null) return [];
+
+            var items = _currentFolder.Items.AsEnumerable();
+            if (!string.IsNullOrWhiteSpace(_searchKeyword))
+            {
+                items = items.Where(i => i.Name.Contains(_searchKeyword, StringComparison.OrdinalIgnoreCase));
+            }
+
+            return items
+                .OrderByDescending(i => i.IsDirectory)
+                .ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadFolderAsync(string.Empty);
+    }
+
+    private async Task LoadFolderAsync(string? relativePath)
+    {
+        _isLoading = true;
+        _selectedItems.Clear();
+
+        try
+        {
+            var result = await FileApiClient.GetFolderContentAsync(relativePath);
+            if (result != null)
+            {
+                _currentFolder = result;
+                UpdateBreadcrumbs(result.CurrentPath);
+            }
+            else
+            {
+                NotificationService.Notify(NotificationSeverity.Error, "エラー", "フォルダー情報の取得に失敗しました。");
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "フォルダー読み込みエラー: {Path}", relativePath);
+            NotificationService.Notify(NotificationSeverity.Error, "エラー", ex.Message);
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task HandleItemClickAsync(FileItemDto item)
+    {
+        if (item.IsDirectory)
+        {
+            await NavigateToFolderAsync(item.RelativePath);
+        }
+        else if (item.IsImage || item.IsText || item.IsPdf || item.IsMarkdown)
+        {
+            await OpenViewerDialogAsync(item);
+        }
+    }
+
+    private async Task NavigateToFolderAsync(string path)
+    {
+        _searchKeyword = string.Empty;
+        await LoadFolderAsync(path);
+    }
+
+    private async Task GoToParentFolderAsync()
+    {
+        if (_currentFolder?.ParentPath != null)
+        {
+            await NavigateToFolderAsync(_currentFolder.ParentPath);
+        }
+        else if (!string.IsNullOrEmpty(_currentFolder?.CurrentPath))
+        {
+            await NavigateToFolderAsync(string.Empty);
+        }
+    }
+
+    private void ToggleSelectAll(bool isChecked)
+    {
+        if (isChecked)
+        {
+            foreach (var item in DisplayedItems)
+            {
+                _selectedItems.Add(item.RelativePath);
+            }
+        }
+        else
+        {
+            _selectedItems.Clear();
+        }
+    }
+
+    private void ToggleItemSelection(string relativePath)
+    {
+        if (_selectedItems.Contains(relativePath))
+        {
+            _selectedItems.Remove(relativePath);
+        }
+        else
+        {
+            _selectedItems.Add(relativePath);
+        }
+    }
+
+    private void ClearSelection()
+    {
+        _selectedItems.Clear();
+    }
+
+    // ================= ドラッグ＆ドロップ =================
+
+    private void HandleDragEnter(DragEventArgs e) { _isDragOver = true; }
+    private void HandleDragOver(DragEventArgs e) { _isDragOver = true; }
+    private void HandleDragLeave(DragEventArgs e) { _isDragOver = false; }
+
+    // ================= Radzen ダイアログ操作 =================
+
+    private async Task OpenCreateFolderDialogAsync()
+    {
+        var result = await DialogService.OpenAsync<CreateFolderDialog>("新規フォルダー作成",
+            new Dictionary<string, object?>(),
+            new DialogOptions { Width = "400px" });
+
+        if (result is string folderName && !string.IsNullOrWhiteSpace(folderName))
+        {
+            var parentPath = _currentFolder?.CurrentPath ?? string.Empty;
+            var created = await FileApiClient.CreateFolderAsync(parentPath, folderName);
+            if (created != null)
+            {
+                NotificationService.Notify(NotificationSeverity.Success, "成功", $"フォルダー「{created.Name}」を作成しました。");
+                await LoadFolderAsync(parentPath);
+            }
+            else
+            {
+                NotificationService.Notify(NotificationSeverity.Error, "エラー", "フォルダーの作成に失敗しました。");
+            }
+        }
+    }
+
+    private async Task OpenRenameDialogAsync(FileItemDto item)
+    {
+        var result = await DialogService.OpenAsync<RenameDialog>("名前の変更",
+            new Dictionary<string, object?> { { "CurrentName", item.Name } },
+            new DialogOptions { Width = "400px" });
+
+        if (result is string newName && !string.IsNullOrWhiteSpace(newName))
+        {
+            var renamed = await FileApiClient.RenameItemAsync(item.RelativePath, newName);
+            if (renamed != null)
+            {
+                NotificationService.Notify(NotificationSeverity.Success, "成功", $"名前を「{renamed.Name}」に変更しました。");
+                await LoadFolderAsync(_currentFolder?.CurrentPath);
+            }
+            else
+            {
+                NotificationService.Notify(NotificationSeverity.Error, "エラー", "名前の変更に失敗しました。");
+            }
+        }
+    }
+
+    private async Task OpenDeleteConfirmAsync(FileItemDto item)
+    {
+        var confirmed = await DialogService.Confirm(
+            $"本当に「{item.Name}」を削除してもよろしいですか？" + (item.IsDirectory ? "（フォルダー内の全ファイルも削除されます）" : ""),
+            "削除の確認",
+            new ConfirmOptions { OkButtonText = "削除する", CancelButtonText = "キャンセル" });
+
+        if (confirmed == true)
+        {
+            var result = await FileApiClient.DeleteItemAsync(item.RelativePath);
+            if (result.Success)
+            {
+                NotificationService.Notify(NotificationSeverity.Success, "削除完了", result.Message);
+                await LoadFolderAsync(_currentFolder?.CurrentPath);
+            }
+            else
+            {
+                NotificationService.Notify(NotificationSeverity.Error, "エラー", result.Message);
+            }
+        }
+    }
+
+    private async Task OpenBatchDeleteConfirmAsync()
+    {
+        if (_selectedItems.Count == 0) return;
+
+        var confirmed = await DialogService.Confirm(
+            $"選択された {_selectedItems.Count} 件のファイル・フォルダーをすべて削除してもよろしいですか？",
+            "一括削除の確認",
+            new ConfirmOptions { OkButtonText = "一括削除する", CancelButtonText = "キャンセル" });
+
+        if (confirmed == true)
+        {
+            _isProcessingBatch = true;
+            try
+            {
+                var result = await FileApiClient.DeleteMultipleItemsAsync(_selectedItems.ToList());
+                NotificationService.Notify(result.Success ? NotificationSeverity.Success : NotificationSeverity.Error, "一括削除", result.Message);
+                await LoadFolderAsync(_currentFolder?.CurrentPath);
+            }
+            finally
+            {
+                _isProcessingBatch = false;
+            }
+        }
+    }
+
+    private async Task DownloadSelectedAsZipAsync()
+    {
+        if (_selectedItems.Count == 0) return;
+
+        _isProcessingBatch = true;
+        var currentName = string.IsNullOrEmpty(_currentFolder?.CurrentPath) ? "root" : Path.GetFileName(_currentFolder.CurrentPath);
+        var zipName = $"{currentName}_files.zip";
+
+        try
+        {
+            var bytes = await FileApiClient.DownloadZipAsync(_selectedItems.ToList(), zipName);
+            if (bytes != null && bytes.Length > 0)
+            {
+                await JSRuntime.InvokeVoidAsync("downloadFileFromByteArray", zipName, "application/zip", bytes);
+                NotificationService.Notify(NotificationSeverity.Success, "成功", $"{_selectedItems.Count} 件の項目を ZIP ダウンロードしました。");
+            }
+            else
+            {
+                NotificationService.Notify(NotificationSeverity.Error, "エラー", "ZIPファイルの生成に失敗しました。");
+            }
+        }
+        finally
+        {
+            _isProcessingBatch = false;
+        }
+    }
+
+    private async Task OpenViewerDialogAsync(FileItemDto item)
+    {
+        await DialogService.OpenAsync<FileViewerDialog>(
+            item.Name,
+            new Dictionary<string, object?> { { "FileItem", item } },
+            new DialogOptions { Width = "90vw", Height = "85vh", Resizable = true, Draggable = true });
+    }
+
+    private async Task OpenDetailsDialogAsync(FileItemDto item)
+    {
+        await DialogService.OpenAsync<FileDetailsDialog>(
+            $"プロパティ: {item.Name}",
+            new Dictionary<string, object?> { { "FileItem", item } },
+            new DialogOptions { Width = "500px" });
+    }
+
+    private async Task DownloadFileAsync(FileItemDto item)
+    {
+        var downloadUrl = FileApiClient.GetDownloadUrl(item.RelativePath);
+        await JSRuntime.InvokeVoidAsync("triggerFileDownload", downloadUrl, item.Name);
+    }
+
+    private async Task HandleFileSelectedAsync(InputFileChangeEventArgs e)
+    {
+        _isDragOver = false;
+        var files = e.GetMultipleFiles(maximumFileCount: 50);
+        if (files.Count == 0) return;
+
+        _isUploading = true;
+        int successCount = 0;
+        var parentPath = _currentFolder?.CurrentPath ?? string.Empty;
+
+        try
+        {
+            for (int i = 0; i < files.Count; i++)
+            {
+                var file = files[i];
+                _uploadProgressText = $"{i + 1} / {files.Count} 件: {file.Name}";
+                StateHasChanged();
+
+                using var stream = file.OpenReadStream(maxAllowedSize: 100 * 1024 * 1024);
+                var result = await FileApiClient.UploadFileAsync(parentPath, file.Name, stream, file.ContentType);
+                if (result != null)
+                {
+                    successCount++;
+                }
+            }
+
+            if (successCount > 0)
+            {
+                NotificationService.Notify(NotificationSeverity.Success, "アップロード完了", $"{successCount} 件のファイルをアップロードしました。");
+                await LoadFolderAsync(parentPath);
+            }
+            else
+            {
+                NotificationService.Notify(NotificationSeverity.Error, "エラー", "ファイルのアップロードに失敗しました。");
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "アップロードエラー");
+            NotificationService.Notify(NotificationSeverity.Error, "エラー", ex.Message);
+        }
+        finally
+        {
+            _isUploading = false;
+            _uploadProgressText = string.Empty;
+        }
+    }
+
+    private void UpdateBreadcrumbs(string currentPath)
+    {
+        _breadcrumbs.Clear();
+        if (string.IsNullOrEmpty(currentPath)) return;
+
+        var parts = currentPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var accumulated = "";
+
+        foreach (var part in parts)
+        {
+            accumulated = string.IsNullOrEmpty(accumulated) ? part : $"{accumulated}/{part}";
+            _breadcrumbs.Add(new BreadcrumbItem(part, accumulated));
+        }
+    }
+}

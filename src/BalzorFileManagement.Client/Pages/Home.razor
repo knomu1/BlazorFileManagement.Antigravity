@@ -1,0 +1,913 @@
+@page "/"
+@inject IFileApiClient FileApiClient
+@inject IJSRuntime JSRuntime
+@inject ILogger<Home> Logger
+
+<PageTitle>サーバーファイル管理</PageTitle>
+
+<div class="container-fluid py-3 position-relative" 
+     @ondragenter="HandleDragEnter" 
+     @ondragover="HandleDragOver" 
+     @ondragleave="HandleDragLeave">
+
+    <!-- ドラッグ＆ドロップオーバーレイ表示 -->
+    @if (_isDragOver)
+    {
+        <div class="position-fixed top-0 start-0 w-100 h-100 d-flex flex-column justify-content-center align-items-center bg-dark bg-opacity-75 text-white" 
+             style="z-index: 1050; pointer-events: none;">
+            <i class="bi bi-cloud-arrow-up display-1 text-primary animate__animated animate__bounce"></i>
+            <h3 class="mt-3">ファイルをドロップしてアップロード</h3>
+            <p class="text-light">現在のフォルダーにアップロードされます</p>
+        </div>
+    }
+
+    <!-- ヘッダー & メインアクションバー -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <h2 class="h4 mb-0">
+            <i class="bi bi-folder2-open me-2 text-primary"></i>サーバーファイル管理
+        </h2>
+
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <!-- 検索バー -->
+            <div class="input-group input-group-sm" style="width: 220px;">
+                <span class="input-group-text bg-light"><i class="bi bi-search"></i></span>
+                <input type="text" class="form-control" placeholder="ファイル名で検索..." @bind="_searchKeyword" @bind:event="oninput" />
+                @if (!string.IsNullOrEmpty(_searchKeyword))
+                {
+                    <button class="btn btn-outline-secondary" type="button" @onclick="ClearSearchAsync">
+                        <i class="bi bi-x"></i>
+                    </button>
+                }
+            </div>
+
+            <!-- ビュー切り替えボタン (リスト / グリッド) -->
+            <div class="btn-group btn-group-sm" role="group">
+                <button type="button" class="btn @(_viewMode == "list" ? "btn-primary" : "btn-outline-secondary")" @onclick='() => _viewMode = "list"' title="リスト表示">
+                    <i class="bi bi-list-ul"></i>
+                </button>
+                <button type="button" class="btn @(_viewMode == "grid" ? "btn-primary" : "btn-outline-secondary")" @onclick='() => _viewMode = "grid"' title="サムネイルグリッド表示">
+                    <i class="bi bi-grid-fill"></i>
+                </button>
+            </div>
+
+            <!-- 新規フォルダー作成ボタン -->
+            <button class="btn btn-primary btn-sm" @onclick="OpenCreateFolderModal">
+                <i class="bi bi-folder-plus me-1"></i>新規フォルダー
+            </button>
+
+            <!-- ファイルアップロードボタン (InputFile) -->
+            <label class="btn btn-success btn-sm mb-0 position-relative text-white" style="cursor: pointer;">
+                <i class="bi bi-cloud-arrow-up me-1"></i>アップロード
+                <InputFile OnChange="HandleFileSelectedAsync" multiple class="position-absolute top-0 start-0 opacity-0 w-100 h-100" style="cursor: pointer;" />
+            </label>
+
+            <!-- 更新ボタン -->
+            <button class="btn btn-outline-secondary btn-sm" @onclick="() => LoadFolderAsync(_currentFolder?.CurrentPath)" disabled="@_isLoading" title="再読み込み">
+                <i class="bi bi-arrow-clockwise"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- アップロード中のプログレス表示 -->
+    @if (_isUploading)
+    {
+        <div class="alert alert-info py-2 mb-3 shadow-sm d-flex align-items-center">
+            <div class="spinner-border spinner-border-sm text-info me-2" role="status"></div>
+            <span>ファイルをアップロード中... (@_uploadProgressText)</span>
+        </div>
+    }
+
+    <!-- メッセージ通知アラート -->
+    @if (!string.IsNullOrEmpty(_statusMessage))
+    {
+        <div class="alert alert-@(_isStatusSuccess ? "success" : "danger") alert-dismissible fade show py-2 mb-3 shadow-sm" role="alert">
+            <i class="bi @(_isStatusSuccess ? "bi-check-circle-fill" : "bi-exclamation-triangle-fill") me-2"></i>
+            @_statusMessage
+            <button type="button" class="btn-close py-2" @onclick="() => _statusMessage = null"></button>
+        </div>
+    }
+
+    <!-- 一括操作アクションバー (1つ以上選択されている場合に表示) -->
+    @if (_selectedItems.Count > 0)
+    {
+        <div class="alert alert-primary py-2 px-3 mb-3 shadow-sm d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="d-flex align-items-center">
+                <i class="bi bi-check-square-fill me-2 fs-5"></i>
+                <span class="fw-semibold">@_selectedItems.Count 件選択中</span>
+            </div>
+            <div class="d-flex gap-2">
+                <button class="btn btn-sm btn-outline-primary bg-white" @onclick="DownloadSelectedAsZipAsync" disabled="@_isProcessingBatch">
+                    <i class="bi bi-file-earmark-zip me-1"></i>ZIP一括ダウンロード
+                </button>
+                <button class="btn btn-sm btn-danger" @onclick="OpenBatchDeleteModal" disabled="@_isProcessingBatch">
+                    <i class="bi bi-trash me-1"></i>選択項目を一括削除
+                </button>
+                <button class="btn btn-sm btn-outline-secondary bg-white" @onclick="ClearSelection">
+                    選択解除
+                </button>
+            </div>
+        </div>
+    }
+
+    <!-- ナビゲーション & パンくずリスト -->
+    <div class="card mb-3 shadow-sm border-0 bg-light">
+        <div class="card-body py-2 d-flex align-items-center">
+            <button class="btn btn-sm btn-white border shadow-sm me-2 bg-white" 
+                    @onclick="GoToParentFolderAsync" 
+                    disabled="@(_currentFolder == null || string.IsNullOrEmpty(_currentFolder.CurrentPath) || _isLoading)"
+                    title="上の階層へ移動">
+                <i class="bi bi-arrow-up"></i> 上へ
+            </button>
+
+            <nav aria-label="breadcrumb" class="flex-grow-1 mb-0">
+                <ol class="breadcrumb mb-0">
+                    <li class="breadcrumb-item">
+                        <a href="javascript:void(0)" @onclick="() => NavigateToFolderAsync(string.Empty)" class="text-decoration-none fw-bold">
+                            <i class="bi bi-hdd me-1"></i>ルート
+                        </a>
+                    </li>
+                    @if (_breadcrumbs.Count > 0)
+                    {
+                        @for (int i = 0; i < _breadcrumbs.Count; i++)
+                        {
+                            var crumb = _breadcrumbs[i];
+                            var isLast = i == _breadcrumbs.Count - 1;
+                            if (isLast)
+                            {
+                                <li class="breadcrumb-item active fw-semibold" aria-current="page">@crumb.Name</li>
+                            }
+                            else
+                            {
+                                <li class="breadcrumb-item">
+                                    <a href="javascript:void(0)" @onclick="() => NavigateToFolderAsync(crumb.Path)" class="text-decoration-none">
+                                        @crumb.Name
+                                    </a>
+                                </li>
+                            }
+                        }
+                    }
+                </ol>
+            </nav>
+        </div>
+    </div>
+
+    <!-- コンテンツ表示エリア (リスト表示 または グリッド表示) -->
+    @if (_isLoading)
+    {
+        <div class="card shadow-sm border-0 py-5 text-center">
+            <div class="spinner-border text-primary mx-auto" role="status">
+                <span class="visually-hidden">読み込み中...</span>
+            </div>
+            <p class="text-muted mt-2 mb-0">読み込んでいます...</p>
+        </div>
+    }
+    else if (DisplayedItems.Count == 0)
+    {
+        <div class="card shadow-sm border-0 py-5 text-center text-muted">
+            <i class="bi bi-inbox display-4 d-block mb-2 text-secondary"></i>
+            @(string.IsNullOrEmpty(_searchKeyword) ? "このフォルダーは空です。" : "条件に一致する項目が見つかりませんでした。")
+        </div>
+    }
+    else if (_viewMode == "list")
+    {
+        <!-- 1. 詳細リスト表示 (テーブル) -->
+        <div class="card shadow-sm border-0">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th scope="col" style="width: 40px;" class="text-center">
+                                <input type="checkbox" class="form-check-input" checked="@IsAllSelected" @onchange="ToggleSelectAll" title="すべて選択" />
+                            </th>
+                            <th scope="col" style="width: 45%; cursor: pointer;" @onclick='() => SetSort("Name")'>
+                                名前 @GetSortIcon("Name")
+                            </th>
+                            <th scope="col" style="width: 15%; cursor: pointer;" @onclick='() => SetSort("Size")'>
+                                サイズ @GetSortIcon("Size")
+                            </th>
+                            <th scope="col" style="width: 20%; cursor: pointer;" @onclick='() => SetSort("Date")'>
+                                最終更新日時 @GetSortIcon("Date")
+                            </th>
+                            <th scope="col" style="width: 20%;" class="text-end pe-3">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in DisplayedItems)
+                        {
+                            var isSelected = _selectedItems.Contains(item.RelativePath);
+                            <tr class="file-row @(isSelected ? "table-primary" : "")">
+                                <td class="text-center" @onclick:stopPropagation="true">
+                                    <input type="checkbox" class="form-check-input" checked="@isSelected" @onchange="() => ToggleItemSelection(item.RelativePath)" />
+                                </td>
+                                <td style="cursor: pointer;" @onclick="() => HandleRowClickAsync(item)">
+                                    <div class="d-flex align-items-center">
+                                        @if (item.IsDirectory)
+                                        {
+                                            <i class="bi bi-folder-fill text-warning me-2 fs-5"></i>
+                                            <span class="fw-semibold text-primary">@item.Name</span>
+                                        }
+                                        else
+                                        {
+                                            <i class="@GetFileIconClass(item.Extension) me-2 fs-5"></i>
+                                            <span>@item.Name</span>
+                                        }
+                                    </div>
+                                </td>
+                                <td class="text-muted small">@(item.IsDirectory ? "-" : item.FormattedSize)</td>
+                                <td class="text-muted small">@item.LastModified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss")</td>
+                                <td class="text-end pe-2" @onclick:stopPropagation="true">
+                                    <div class="btn-group btn-group-sm" role="group">
+                                        @if (!item.IsDirectory)
+                                        {
+                                            @if (item.IsImage || item.IsText || item.IsPdf)
+                                            {
+                                                <button class="btn btn-outline-secondary" @onclick="() => OpenPreview(item)" title="プレビュー">
+                                                    <i class="bi bi-eye"></i>
+                                                </button>
+                                            }
+                                            <button class="btn btn-outline-secondary" @onclick="() => DownloadFileAsync(item)" title="ダウンロード">
+                                                <i class="bi bi-download"></i>
+                                            </button>
+                                        }
+                                        <button class="btn btn-outline-secondary" @onclick="() => OpenDetailsModal(item)" title="詳細情報">
+                                            <i class="bi bi-info-circle"></i>
+                                        </button>
+                                        <button class="btn btn-outline-secondary" @onclick="() => OpenRenameModal(item)" title="名前変更">
+                                            <i class="bi bi-pencil"></i>
+                                        </button>
+                                        <button class="btn btn-outline-danger" @onclick="() => OpenDeleteModal(item)" title="削除">
+                                            <i class="bi bi-trash"></i>
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+    else
+    {
+        <!-- 2. サムネイル・カードグリッド表示 -->
+        <div class="row row-cols-2 row-cols-sm-3 row-cols-md-4 row-cols-lg-6 g-3">
+            @foreach (var item in DisplayedItems)
+            {
+                var isSelected = _selectedItems.Contains(item.RelativePath);
+                <div class="col">
+                    <div class="card h-100 shadow-sm border @(isSelected ? "border-primary bg-primary-subtle" : "border-light-subtle") file-card position-relative">
+                        <!-- 選択チェックボックス -->
+                        <div class="position-absolute top-0 start-0 m-2" style="z-index: 2;" @onclick:stopPropagation="true">
+                            <input type="checkbox" class="form-check-input shadow-sm" checked="@isSelected" @onchange="() => ToggleItemSelection(item.RelativePath)" />
+                        </div>
+
+                        <!-- サムネイル / アイコン表示エリア -->
+                        <div class="card-body p-3 text-center d-flex flex-column justify-content-center align-items-center" 
+                             style="height: 120px; cursor: pointer;" 
+                             @onclick="() => HandleRowClickAsync(item)">
+                            @if (item.IsDirectory)
+                            {
+                                <i class="bi bi-folder-fill text-warning display-4"></i>
+                            }
+                            else if (item.IsImage)
+                            {
+                                <img src="@FileApiClient.GetViewUrl(item.RelativePath)" alt="@item.Name" class="img-thumbnail border-0 p-0" style="max-height: 85px; max-width: 100%; object-fit: cover;" />
+                            }
+                            else
+                            {
+                                <i class="@GetFileIconClass(item.Extension) display-4"></i>
+                            }
+                        </div>
+
+                        <!-- フッター (名前 & アクション) -->
+                        <div class="card-footer bg-white border-top-0 pt-0 pb-2 px-2 text-center">
+                            <div class="small fw-semibold text-truncate mb-1" title="@item.Name">
+                                @item.Name
+                            </div>
+                            <div class="small text-muted mb-2" style="font-size: 0.75rem;">
+                                @(item.IsDirectory ? "フォルダー" : item.FormattedSize)
+                            </div>
+                            
+                            <!-- 操作ボタングループ -->
+                            <div class="btn-group btn-group-sm w-100" role="group" @onclick:stopPropagation="true">
+                                @if (!item.IsDirectory)
+                                {
+                                    @if (item.IsImage || item.IsText || item.IsPdf)
+                                    {
+                                        <button class="btn btn-light border btn-sm py-0" @onclick="() => OpenPreview(item)" title="プレビュー">
+                                            <i class="bi bi-eye"></i>
+                                        </button>
+                                    }
+                                    <button class="btn btn-light border btn-sm py-0" @onclick="() => DownloadFileAsync(item)" title="ダウンロード">
+                                        <i class="bi bi-download"></i>
+                                    </button>
+                                }
+                                <button class="btn btn-light border btn-sm py-0" @onclick="() => OpenDetailsModal(item)" title="プロパティ">
+                                    <i class="bi bi-info-circle"></i>
+                                </button>
+                                <button class="btn btn-light border btn-sm py-0" @onclick="() => OpenRenameModal(item)" title="名前変更">
+                                    <i class="bi bi-pencil"></i>
+                                </button>
+                                <button class="btn btn-light border btn-sm py-0 text-danger" @onclick="() => OpenDeleteModal(item)" title="削除">
+                                    <i class="bi bi-trash"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+<!-- ================= モーダル群 ================= -->
+
+<!-- 1. 新規フォルダー作成モーダル -->
+<TextInputModal IsOpen="_isCreateFolderModalOpen"
+                Title="新規フォルダー作成"
+                Prompt="作成するフォルダー名を入力してください："
+                Placeholder="新しいフォルダー"
+                SubmitButtonText="作成"
+                Value="@_newFolderName"
+                OnSubmitted="CreateFolderAsync"
+                OnCancelled="() => _isCreateFolderModalOpen = false" />
+
+<!-- 2. リネームモーダル -->
+<TextInputModal IsOpen="_isRenameModalOpen"
+                Title="名前の変更"
+                Prompt="新しい名前を入力してください："
+                Placeholder="新しい名前"
+                SubmitButtonText="変更"
+                Value="@_renameValue"
+                OnSubmitted="RenameItemAsync"
+                OnCancelled="() => _isRenameModalOpen = false" />
+
+<!-- 3. 単一削除確認ダイアログ -->
+<ConfirmDialog IsOpen="_isDeleteModalOpen"
+               Title="削除の確認"
+               Message="@($"本当に「{_targetItem?.Name}」を削除してもよろしいですか？" + (_targetItem?.IsDirectory == true ? "（フォルダー内のすべてのファイルも削除されます）" : ""))"
+               ConfirmText="削除する"
+               CancelText="キャンセル"
+               IsDanger="true"
+               OnConfirmed="DeleteItemAsync"
+               OnCancelled="() => _isDeleteModalOpen = false" />
+
+<!-- 4. 一括削除確認ダイアログ -->
+<ConfirmDialog IsOpen="_isBatchDeleteModalOpen"
+               Title="一括削除の確認"
+               Message="@($"選択された {_selectedItems.Count} 件のファイル・フォルダーをすべて削除してもよろしいですか？")"
+               ConfirmText="一括削除する"
+               CancelText="キャンセル"
+               IsDanger="true"
+               OnConfirmed="ExecuteBatchDeleteAsync"
+               OnCancelled="() => _isBatchDeleteModalOpen = false" />
+
+<!-- 5. ファイルプレビューモーダル -->
+<FilePreviewModal IsOpen="_isPreviewModalOpen"
+                  FileItem="_previewItem"
+                  OnClosed="() => _isPreviewModalOpen = false" />
+
+<!-- 6. ファイルプロパティ詳細モーダル -->
+<FileDetailsModal IsOpen="_isDetailsModalOpen"
+                  FileItem="_detailsItem"
+                  OnClosed="() => _isDetailsModalOpen = false" />
+
+@code {
+    /// <summary>
+    /// 現在表示中のフォルダー情報です。
+    /// </summary>
+    private FolderContentDto? _currentFolder;
+
+    /// <summary>
+    /// 読み込み中フラグです。
+    /// </summary>
+    private bool _isLoading = true;
+
+    /// <summary>
+    /// アップロード処理中フラグです。
+    /// </summary>
+    private bool _isUploading = false;
+
+    /// <summary>
+    /// 一括処理中フラグです。
+    /// </summary>
+    private bool _isProcessingBatch = false;
+
+    /// <summary>
+    /// ドラッグオーバー中フラグです。
+    /// </summary>
+    private bool _isDragOver = false;
+
+    /// <summary>
+    /// アップロード進行状況テキストです。
+    /// </summary>
+    private string _uploadProgressText = string.Empty;
+
+    /// <summary>
+    /// 画面上部に表示するステータスメッセージです。
+    /// </summary>
+    private string? _statusMessage;
+
+    /// <summary>
+    /// ステータスメッセージが成功を表すかどうかです。
+    /// </summary>
+    private bool _isStatusSuccess = true;
+
+    /// <summary>
+    /// 検索キーワードです。
+    /// </summary>
+    private string _searchKeyword = string.Empty;
+
+    /// <summary>
+    /// 表示ビューモード（"list" または "grid"）です。
+    /// </summary>
+    private string _viewMode = "list";
+
+    /// <summary>
+    /// ソートキー（"Name", "Size", "Date"）です。
+    /// </summary>
+    private string _sortKey = "Name";
+
+    /// <summary>
+    /// 昇順ソートかどうかです。
+    /// </summary>
+    private bool _sortAscending = true;
+
+    /// <summary>
+    /// 選択中の項目相対パスのハッシュセットです。
+    /// </summary>
+    private HashSet<string> _selectedItems = [];
+
+    /// <summary>
+    /// パンくずリスト項目レコードです。
+    /// </summary>
+    private record BreadcrumbItem(string Name, string Path);
+
+    /// <summary>
+    /// パンくずリスト一覧です。
+    /// </summary>
+    private List<BreadcrumbItem> _breadcrumbs = [];
+
+    // 各種モーダル状態
+    private bool _isCreateFolderModalOpen = false;
+    private string _newFolderName = string.Empty;
+
+    private bool _isRenameModalOpen = false;
+    private string _renameValue = string.Empty;
+    private FileItemDto? _targetItem;
+
+    private bool _isDeleteModalOpen = false;
+    private bool _isBatchDeleteModalOpen = false;
+
+    private bool _isPreviewModalOpen = false;
+    private FileItemDto? _previewItem;
+
+    private bool _isDetailsModalOpen = false;
+    private FileItemDto? _detailsItem;
+
+    /// <summary>
+    /// 表示中のすべての項目が選択されているかどうかを取得します。
+    /// </summary>
+    private bool IsAllSelected => DisplayedItems.Count > 0 && DisplayedItems.All(i => _selectedItems.Contains(i.RelativePath));
+
+    /// <summary>
+    /// ソートおよび検索を適用した表示用ファイル一覧を取得します。
+    /// </summary>
+    private List<FileItemDto> DisplayedItems
+    {
+        get
+        {
+            if (_currentFolder == null) return [];
+
+            var items = _currentFolder.Items.AsEnumerable();
+
+            if (!string.IsNullOrWhiteSpace(_searchKeyword))
+            {
+                items = items.Where(i => i.Name.Contains(_searchKeyword, StringComparison.OrdinalIgnoreCase));
+            }
+
+            items = _sortKey switch
+            {
+                "Size" => _sortAscending
+                    ? items.OrderByDescending(i => i.IsDirectory).ThenBy(i => i.Size ?? 0)
+                    : items.OrderByDescending(i => i.IsDirectory).ThenByDescending(i => i.Size ?? 0),
+                "Date" => _sortAscending
+                    ? items.OrderByDescending(i => i.IsDirectory).ThenBy(i => i.LastModified)
+                    : items.OrderByDescending(i => i.IsDirectory).ThenByDescending(i => i.LastModified),
+                _ => _sortAscending
+                    ? items.OrderByDescending(i => i.IsDirectory).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
+                    : items.OrderByDescending(i => i.IsDirectory).ThenByDescending(i => i.Name, StringComparer.OrdinalIgnoreCase)
+            };
+
+            return items.ToList();
+        }
+    }
+
+    /// <summary>
+    /// コンポーネント初期化時の処理です。
+    /// </summary>
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadFolderAsync(string.Empty);
+    }
+
+    /// <summary>
+    /// 指定された相対パスのフォルダー内容を読み込みます。
+    /// </summary>
+    private async Task LoadFolderAsync(string? relativePath)
+    {
+        _isLoading = true;
+        _selectedItems.Clear();
+
+        try
+        {
+            var result = await FileApiClient.GetFolderContentAsync(relativePath);
+            if (result != null)
+            {
+                _currentFolder = result;
+                UpdateBreadcrumbs(result.CurrentPath);
+            }
+            else
+            {
+                ShowNotification("フォルダー情報の取得に失敗しました。", false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "フォルダー読み込み中にエラーが発生しました: {Path}", relativePath);
+            ShowNotification($"読み込みエラー: {ex.Message}", false);
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    /// <summary>
+    /// 行またはカードがクリックされた時のハンドラーです。
+    /// </summary>
+    private async Task HandleRowClickAsync(FileItemDto item)
+    {
+        if (item.IsDirectory)
+        {
+            await NavigateToFolderAsync(item.RelativePath);
+        }
+        else if (item.IsImage || item.IsText || item.IsPdf)
+        {
+            OpenPreview(item);
+        }
+    }
+
+    /// <summary>
+    /// 指定パスへ移動します。
+    /// </summary>
+    private async Task NavigateToFolderAsync(string path)
+    {
+        _searchKeyword = string.Empty;
+        await LoadFolderAsync(path);
+    }
+
+    /// <summary>
+    /// 親フォルダーへ移動します。
+    /// </summary>
+    private async Task GoToParentFolderAsync()
+    {
+        if (_currentFolder?.ParentPath != null)
+        {
+            await NavigateToFolderAsync(_currentFolder.ParentPath);
+        }
+        else if (!string.IsNullOrEmpty(_currentFolder?.CurrentPath))
+        {
+            await NavigateToFolderAsync(string.Empty);
+        }
+    }
+
+    /// <summary>
+    /// 検索をクリアします。
+    /// </summary>
+    private async Task ClearSearchAsync()
+    {
+        _searchKeyword = string.Empty;
+        await Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// 選択の全選択/全解除を切り替えます。
+    /// </summary>
+    private void ToggleSelectAll(ChangeEventArgs e)
+    {
+        var isChecked = (bool?)e.Value ?? false;
+        if (isChecked)
+        {
+            foreach (var item in DisplayedItems)
+            {
+                _selectedItems.Add(item.RelativePath);
+            }
+        }
+        else
+        {
+            _selectedItems.Clear();
+        }
+    }
+
+    /// <summary>
+    /// 個別項目の選択状態を反転します。
+    /// </summary>
+    private void ToggleItemSelection(string relativePath)
+    {
+        if (_selectedItems.Contains(relativePath))
+        {
+            _selectedItems.Remove(relativePath);
+        }
+        else
+        {
+            _selectedItems.Add(relativePath);
+        }
+    }
+
+    /// <summary>
+    /// 選択をすべて解除します。
+    /// </summary>
+    private void ClearSelection()
+    {
+        _selectedItems.Clear();
+    }
+
+    /// <summary>
+    /// ソート条件を更新します。
+    /// </summary>
+    private void SetSort(string key)
+    {
+        if (_sortKey == key)
+        {
+            _sortAscending = !_sortAscending;
+        }
+        else
+        {
+            _sortKey = key;
+            _sortAscending = true;
+        }
+    }
+
+    /// <summary>
+    /// ソートアイコンの HTML/クラスを取得します。
+    /// </summary>
+    private RenderFragment GetSortIcon(string key) => builder =>
+    {
+        if (_sortKey != key) return;
+        builder.OpenElement(0, "i");
+        builder.AddAttribute(1, "class", _sortAscending ? "bi bi-arrow-up small ms-1" : "bi bi-arrow-down small ms-1");
+        builder.CloseElement();
+    };
+
+    // ================= ドラッグ＆ドロップ =================
+
+    private void HandleDragEnter(DragEventArgs e) { _isDragOver = true; }
+    private void HandleDragOver(DragEventArgs e) { _isDragOver = true; }
+    private void HandleDragLeave(DragEventArgs e) { _isDragOver = false; }
+
+    // ================= 一括操作 =================
+
+    /// <summary>
+    /// 選択項目をまとめて ZIP ダウンロードします。
+    /// </summary>
+    private async Task DownloadSelectedAsZipAsync()
+    {
+        if (_selectedItems.Count == 0) return;
+
+        _isProcessingBatch = true;
+        var currentName = string.IsNullOrEmpty(_currentFolder?.CurrentPath) ? "root" : Path.GetFileName(_currentFolder.CurrentPath);
+        var zipName = $"{currentName}_files.zip";
+
+        try
+        {
+            var bytes = await FileApiClient.DownloadZipAsync(_selectedItems.ToList(), zipName);
+            if (bytes != null && bytes.Length > 0)
+            {
+                await JSRuntime.InvokeVoidAsync("downloadFileFromByteArray", zipName, "application/zip", bytes);
+                ShowNotification($"{_selectedItems.Count} 件の項目を ZIP ダウンロードしました。", true);
+            }
+            else
+            {
+                ShowNotification("ZIPファイルの生成に失敗しました。", false);
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowNotification($"ZIPダウンロードエラー: {ex.Message}", false);
+        }
+        finally
+        {
+            _isProcessingBatch = false;
+        }
+    }
+
+    /// <summary>
+    /// 一括削除モーダルを開きます。
+    /// </summary>
+    private void OpenBatchDeleteModal()
+    {
+        if (_selectedItems.Count > 0)
+        {
+            _isBatchDeleteModalOpen = true;
+        }
+    }
+
+    /// <summary>
+    /// 一括削除を実行します。
+    /// </summary>
+    private async Task ExecuteBatchDeleteAsync()
+    {
+        _isBatchDeleteModalOpen = false;
+        _isProcessingBatch = true;
+
+        try
+        {
+            var result = await FileApiClient.DeleteMultipleItemsAsync(_selectedItems.ToList());
+            ShowNotification(result.Message, result.Success);
+            await LoadFolderAsync(_currentFolder?.CurrentPath);
+        }
+        catch (Exception ex)
+        {
+            ShowNotification($"一括削除エラー: {ex.Message}", false);
+        }
+        finally
+        {
+            _isProcessingBatch = false;
+        }
+    }
+
+    // ================= 個別アクション =================
+
+    private void OpenCreateFolderModal()
+    {
+        _newFolderName = "新規フォルダー";
+        _isCreateFolderModalOpen = true;
+    }
+
+    private async Task CreateFolderAsync(string folderName)
+    {
+        _isCreateFolderModalOpen = false;
+        var parentPath = _currentFolder?.CurrentPath ?? string.Empty;
+
+        var result = await FileApiClient.CreateFolderAsync(parentPath, folderName);
+        if (result != null)
+        {
+            ShowNotification($"フォルダー「{result.Name}」を作成しました。", true);
+            await LoadFolderAsync(parentPath);
+        }
+        else
+        {
+            ShowNotification("フォルダーの作成に失敗しました。", false);
+        }
+    }
+
+    private void OpenRenameModal(FileItemDto item)
+    {
+        _targetItem = item;
+        _renameValue = item.Name;
+        _isRenameModalOpen = true;
+    }
+
+    private async Task RenameItemAsync(string newName)
+    {
+        _isRenameModalOpen = false;
+        if (_targetItem == null) return;
+
+        var result = await FileApiClient.RenameItemAsync(_targetItem.RelativePath, newName);
+        if (result != null)
+        {
+            ShowNotification($"名前を「{result.Name}」に変更しました。", true);
+            await LoadFolderAsync(_currentFolder?.CurrentPath);
+        }
+        else
+        {
+            ShowNotification("名前の変更に失敗しました。", false);
+        }
+    }
+
+    private void OpenDeleteModal(FileItemDto item)
+    {
+        _targetItem = item;
+        _isDeleteModalOpen = true;
+    }
+
+    private async Task DeleteItemAsync()
+    {
+        _isDeleteModalOpen = false;
+        if (_targetItem == null) return;
+
+        var result = await FileApiClient.DeleteItemAsync(_targetItem.RelativePath);
+        if (result.Success)
+        {
+            ShowNotification(result.Message, true);
+            await LoadFolderAsync(_currentFolder?.CurrentPath);
+        }
+        else
+        {
+            ShowNotification($"削除失敗: {result.Message}", false);
+        }
+    }
+
+    private async Task DownloadFileAsync(FileItemDto item)
+    {
+        var downloadUrl = FileApiClient.GetDownloadUrl(item.RelativePath);
+        await JSRuntime.InvokeVoidAsync("triggerFileDownload", downloadUrl, item.Name);
+    }
+
+    private void OpenPreview(FileItemDto item)
+    {
+        _previewItem = item;
+        _isPreviewModalOpen = true;
+    }
+
+    private void OpenDetailsModal(FileItemDto item)
+    {
+        _detailsItem = item;
+        _isDetailsModalOpen = true;
+    }
+
+    private async Task HandleFileSelectedAsync(InputFileChangeEventArgs e)
+    {
+        _isDragOver = false;
+        var files = e.GetMultipleFiles(maximumFileCount: 50);
+        if (files.Count == 0) return;
+
+        _isUploading = true;
+        int successCount = 0;
+        var parentPath = _currentFolder?.CurrentPath ?? string.Empty;
+
+        try
+        {
+            for (int i = 0; i < files.Count; i++)
+            {
+                var file = files[i];
+                _uploadProgressText = $"{i + 1} / {files.Count} 件: {file.Name}";
+                StateHasChanged();
+
+                using var stream = file.OpenReadStream(maxAllowedSize: 100 * 1024 * 1024);
+                var result = await FileApiClient.UploadFileAsync(parentPath, file.Name, stream, file.ContentType);
+                if (result != null)
+                {
+                    successCount++;
+                }
+            }
+
+            if (successCount > 0)
+            {
+                ShowNotification($"{successCount} 件のファイルをアップロードしました。", true);
+                await LoadFolderAsync(parentPath);
+            }
+            else
+            {
+                ShowNotification("ファイルのアップロードに失敗しました。", false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "アップロード中にエラーが発生しました。");
+            ShowNotification($"アップロードエラー: {ex.Message}", false);
+        }
+        finally
+        {
+            _isUploading = false;
+            _uploadProgressText = string.Empty;
+        }
+    }
+
+    private void ShowNotification(string message, bool isSuccess)
+    {
+        _statusMessage = message;
+        _isStatusSuccess = isSuccess;
+    }
+
+    private void UpdateBreadcrumbs(string currentPath)
+    {
+        _breadcrumbs.Clear();
+        if (string.IsNullOrEmpty(currentPath)) return;
+
+        var parts = currentPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var accumulated = "";
+
+        foreach (var part in parts)
+        {
+            accumulated = string.IsNullOrEmpty(accumulated) ? part : $"{accumulated}/{part}";
+            _breadcrumbs.Add(new BreadcrumbItem(part, accumulated));
+        }
+    }
+
+    private string GetFileIconClass(string extension)
+    {
+        return extension.ToLowerInvariant() switch
+        {
+            ".txt" or ".log" => "bi bi-file-earmark-text text-secondary",
+            ".md" => "bi bi-markdown text-info",
+            ".pdf" => "bi bi-file-earmark-pdf text-danger",
+            ".jpg" or ".jpeg" or ".png" or ".gif" or ".svg" or ".webp" or ".bmp" => "bi bi-file-earmark-image text-success",
+            ".zip" or ".7z" or ".tar" or ".gz" => "bi bi-file-earmark-zip text-warning",
+            ".cs" or ".js" or ".ts" or ".html" or ".css" or ".json" or ".xml" or ".yaml" or ".yml" => "bi bi-file-earmark-code text-primary",
+            ".exe" or ".dll" => "bi bi-file-earmark-binary text-dark",
+            _ => "bi bi-file-earmark text-muted"
+        };
+    }
+}

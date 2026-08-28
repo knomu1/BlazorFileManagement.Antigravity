@@ -1,0 +1,40 @@
+<div class="top-row ps-3 navbar navbar-dark">
+    <div class="container-fluid">
+        <a class="navbar-brand" href="">
+            <i class="bi bi-folder2 me-2"></i>ファイル管理
+        </a>
+        <button title="Navigation menu" class="navbar-toggler" @onclick="ToggleNavMenu">
+            <span class="navbar-toggler-icon"></span>
+        </button>
+    </div>
+</div>
+
+<div class="@NavMenuCssClass nav-scrollable" @onclick="ToggleNavMenu">
+    <nav class="flex-column">
+        <div class="nav-item px-3">
+            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
+                <span class="bi bi-hdd-rack me-2" aria-hidden="true"></span> ファイル一覧
+            </NavLink>
+        </div>
+    </nav>
+</div>
+
+@code {
+    /// <summary>
+    /// ナビゲーションメニューの折りたたみ状態です。
+    /// </summary>
+    private bool collapseNavMenu = true;
+
+    /// <summary>
+    /// ナビゲーションメニューに適用する CSS クラスです。
+    /// </summary>
+    private string? NavMenuCssClass => collapseNavMenu ? "collapse" : null;
+
+    /// <summary>
+    /// ナビゲーションメニューの開閉をトグルします。
+    /// </summary>
+    private void ToggleNavMenu()
+    {
+        collapseNavMenu = !collapseNavMenu;
+    }
+}

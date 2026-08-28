@@ -1,0 +1,53 @@
+@using global::Radzen
+@using global::Radzen.Blazor
+@inject DialogService DialogService
+
+<div class="p-3">
+    <RadzenFormField Text="新しい名前" Style="width: 100%;" Variant="Variant.Outlined">
+        <RadzenTextBox @bind-Value="_newName" AutoComplete="false" Style="width: 100%;" @onkeyup="HandleKeyUp" />
+    </RadzenFormField>
+
+    @if (!string.IsNullOrEmpty(_errorMessage))
+    {
+        <div class="text-danger small mt-2">@_errorMessage</div>
+    }
+
+    <div class="d-flex justify-content-end gap-2 mt-4">
+        <RadzenButton Text="キャンセル" ButtonStyle="ButtonStyle.Light" Click="() => DialogService.Close(null)" />
+        <RadzenButton Text="名前を変更" ButtonStyle="ButtonStyle.Primary" Click="Submit" Disabled="@string.IsNullOrWhiteSpace(_newName)" />
+    </div>
+</div>
+
+@code {
+    /// <summary>
+    /// 現在の名前を取得または設定します。
+    /// </summary>
+    [Parameter] public string CurrentName { get; set; } = string.Empty;
+
+    private string _newName = string.Empty;
+    private string? _errorMessage;
+
+    protected override void OnInitialized()
+    {
+        _newName = CurrentName;
+    }
+
+    private void HandleKeyUp(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !string.IsNullOrWhiteSpace(_newName))
+        {
+            Submit();
+        }
+    }
+
+    private void Submit()
+    {
+        if (string.IsNullOrWhiteSpace(_newName))
+        {
+            _errorMessage = "名前を入力してください。";
+            return;
+        }
+        DialogService.Close(_newName.Trim());
+    }
+}
+

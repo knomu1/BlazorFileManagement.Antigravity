@@ -1,0 +1,86 @@
+@using BalzorFileManagement.Shared.Models
+@using global::Radzen
+@using global::Radzen.Blazor
+@inject DialogService DialogService
+
+<div class="p-2">
+    @if (FileItem != null)
+    {
+        <RadzenCard Class="rz-my-2">
+            <RadzenRow AlignItems="AlignItems.Center" Class="rz-mb-2">
+                <RadzenColumn Size="4" Class="text-muted fw-bold">種類:</RadzenColumn>
+                <RadzenColumn Size="8">
+                    @if (FileItem.IsDirectory)
+                    {
+                        <RadzenBadge BadgeStyle="BadgeStyle.Warning" Text="フォルダー" IsPill="true" />
+                    }
+                    else
+                    {
+                        <RadzenBadge BadgeStyle="BadgeStyle.Light" Text="@FileItem.Extension.TrimStart('.').ToUpperInvariant()" IsPill="true" />
+                    }
+                </RadzenColumn>
+            </RadzenRow>
+
+            <RadzenRow AlignItems="AlignItems.Center" Class="rz-mb-2">
+                <RadzenColumn Size="4" Class="text-muted fw-bold">名前:</RadzenColumn>
+                <RadzenColumn Size="8" Class="fw-semibold">@FileItem.Name</RadzenColumn>
+            </RadzenRow>
+
+            <RadzenRow AlignItems="AlignItems.Center" Class="rz-mb-2">
+                <RadzenColumn Size="4" Class="text-muted fw-bold">相対パス:</RadzenColumn>
+                <RadzenColumn Size="8" Class="font-monospace small text-break">@FileItem.RelativePath</RadzenColumn>
+            </RadzenRow>
+
+            @if (!FileItem.IsDirectory)
+            {
+                <RadzenRow AlignItems="AlignItems.Center" Class="rz-mb-2">
+                    <RadzenColumn Size="4" Class="text-muted fw-bold">サイズ:</RadzenColumn>
+                    <RadzenColumn Size="8">@FileItem.FormattedSize (@(FileItem.Size?.ToString("N0") ?? "0") バイト)</RadzenColumn>
+                </RadzenRow>
+            }
+
+            <RadzenRow AlignItems="AlignItems.Center" Class="rz-mb-2">
+                <RadzenColumn Size="4" Class="text-muted fw-bold">最終更新:</RadzenColumn>
+                <RadzenColumn Size="8">@FileItem.LastModified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss") (JST)</RadzenColumn>
+            </RadzenRow>
+
+            <RadzenRow AlignItems="AlignItems.Center">
+                <RadzenColumn Size="4" Class="text-muted fw-bold">プレビュー:</RadzenColumn>
+                <RadzenColumn Size="8">
+                    @if (FileItem.IsMarkdown)
+                    {
+                        <RadzenBadge BadgeStyle="BadgeStyle.Info" Text="Markdown 表示対応" />
+                    }
+                    else if (FileItem.IsImage)
+                    {
+                        <RadzenBadge BadgeStyle="BadgeStyle.Success" Text="画像プレビュー対応" />
+                    }
+                    else if (FileItem.IsText)
+                    {
+                        <RadzenBadge BadgeStyle="BadgeStyle.Primary" Text="テキスト表示対応" />
+                    }
+                    else if (FileItem.IsPdf)
+                    {
+                        <RadzenBadge BadgeStyle="BadgeStyle.Danger" Text="PDF 表示対応" />
+                    }
+                    else
+                    {
+                        <span class="text-muted small">ダウンロードのみ</span>
+                    }
+                </RadzenColumn>
+            </RadzenRow>
+        </RadzenCard>
+    }
+
+    <div class="d-flex justify-content-end mt-3">
+        <RadzenButton Text="閉じる" ButtonStyle="ButtonStyle.Secondary" Click="() => DialogService.Close()" />
+    </div>
+</div>
+
+@code {
+    /// <summary>
+    /// 表示対象の項目情報です。
+    /// </summary>
+    [Parameter] public FileItemDto? FileItem { get; set; }
+}
+

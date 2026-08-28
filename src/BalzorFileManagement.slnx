@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="BalzorFileManagement.Client/BalzorFileManagement.Client.csproj" />
+  <Project Path="BalzorFileManagement.Server/BalzorFileManagement.Server.csproj" />
+  <Project Path="BalzorFileManagement.Shared/BalzorFileManagement.Shared.csproj" />
+</Solution>

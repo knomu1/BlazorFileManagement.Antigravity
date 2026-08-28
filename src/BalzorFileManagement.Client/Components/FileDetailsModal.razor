@@ -1,0 +1,98 @@
+@using BalzorFileManagement.Shared.Models
+
+@if (IsOpen && FileItem != null)
+{
+    <div class="modal fade show d-block" tabindex="-1" style="background-color: rgba(0, 0, 0, 0.5);">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content shadow">
+                <div class="modal-header bg-secondary text-white py-2">
+                    <h5 class="modal-title fs-6">
+                        <i class="bi bi-info-circle me-2"></i>プロパティ: @FileItem.Name
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" @onclick="CloseAsync" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body py-3">
+                    <table class="table table-sm table-borderless mb-0">
+                        <tbody>
+                            <tr>
+                                <th style="width: 35%;" class="text-muted">種類:</th>
+                                <td>@(FileItem.IsDirectory ? "フォルダー" : $"{FileItem.Extension.TrimStart('.').ToUpperInvariant()} ファイル")</td>
+                            </tr>
+                            <tr>
+                                <th class="text-muted">相対パス:</th>
+                                <td class="font-monospace small text-break">@FileItem.RelativePath</td>
+                            </tr>
+                            @if (!FileItem.IsDirectory)
+                            {
+                                <tr>
+                                    <th class="text-muted">サイズ:</th>
+                                    <td>@FileItem.FormattedSize (@(FileItem.Size?.ToString("N0") ?? "0") バイト)</td>
+                                </tr>
+                                <tr>
+                                    <th class="text-muted">拡張子:</th>
+                                    <td>@(string.IsNullOrEmpty(FileItem.Extension) ? "(なし)" : FileItem.Extension)</td>
+                                </tr>
+                            }
+                            <tr>
+                                <th class="text-muted">最終更新日時:</th>
+                                <td>@FileItem.LastModified.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss") (JST)</td>
+                            </tr>
+                            <tr>
+                                <th class="text-muted">プレビュー対応:</th>
+                                <td>
+                                    @if (FileItem.IsImage)
+                                    {
+                                        <span class="badge bg-success">画像プレビュー可能</span>
+                                    }
+                                    else if (FileItem.IsText)
+                                    {
+                                        <span class="badge bg-primary">テキストプレビュー可能</span>
+                                    }
+                                    else if (FileItem.IsPdf)
+                                    {
+                                        <span class="badge bg-danger">PDFプレビュー可能</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-secondary">ダウンロードのみ</span>
+                                    }
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="modal-footer py-2">
+                    <button type="button" class="btn btn-secondary btn-sm" @onclick="CloseAsync">
+                        閉じる
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>
+    /// モーダルが開いているかどうかを取得または設定します。
+    /// </summary>
+    [Parameter] public bool IsOpen { get; set; }
+
+    /// <summary>
+    /// 表示対象のファイルまたはフォルダー項目を取得または設定します。
+    /// </summary>
+    [Parameter] public FileItemDto? FileItem { get; set; }
+
+    /// <summary>
+    /// モーダルが閉じられた時のコールバックイベントです。
+    /// </summary>
+    [Parameter] public EventCallback OnClosed { get; set; }
+
+    /// <summary>
+    /// モーダルを閉じます。
+    /// </summary>
+    private async Task CloseAsync()
+    {
+        await OnClosed.InvokeAsync();
+    }
+}
+

@@ -1,0 +1,122 @@
+@if (IsOpen)
+{
+    <div class="modal fade show d-block" tabindex="-1" style="background-color: rgba(0, 0, 0, 0.5);">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content shadow">
+                <div class="modal-header bg-primary text-white py-2">
+                    <h5 class="modal-title fs-6">
+                        <i class="bi bi-pencil-square me-2"></i>@Title
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" @onclick="CancelAsync" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body py-3">
+                    @if (!string.IsNullOrEmpty(Prompt))
+                    {
+                        <label class="form-label small text-muted">@Prompt</label>
+                    }
+                    <input type="text" 
+                           class="form-control" 
+                           @bind="Value" 
+                           @bind:event="oninput" 
+                           @onkeyup="HandleKeyUp" 
+                           placeholder="@Placeholder" 
+                           autofocus />
+                    @if (!string.IsNullOrEmpty(ErrorMessage))
+                    {
+                        <div class="text-danger small mt-1">@ErrorMessage</div>
+                    }
+                </div>
+                <div class="modal-footer py-2">
+                    <button type="button" class="btn btn-secondary btn-sm" @onclick="CancelAsync">
+                        キャンセル
+                    </button>
+                    <button type="button" class="btn btn-primary btn-sm" @onclick="SubmitAsync" disabled="@string.IsNullOrWhiteSpace(Value)">
+                        @SubmitButtonText
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>
+    /// モーダルが開いているかどうかを取得または設定します。
+    /// </summary>
+    [Parameter] public bool IsOpen { get; set; }
+
+    /// <summary>
+    /// モーダルのタイトルを取得または設定します。
+    /// </summary>
+    [Parameter] public string Title { get; set; } = "入力";
+
+    /// <summary>
+    /// 入力フィールドのラベル・説明文を取得または設定します。
+    /// </summary>
+    [Parameter] public string? Prompt { get; set; }
+
+    /// <summary>
+    /// プレースホルダー文字列を取得または設定します。
+    /// </summary>
+    [Parameter] public string Placeholder { get; set; } = "";
+
+    /// <summary>
+    /// 送信ボタンのテキストを取得または設定します。
+    /// </summary>
+    [Parameter] public string SubmitButtonText { get; set; } = "決定";
+
+    /// <summary>
+    /// 入力中の値を取得または設定します。
+    /// </summary>
+    [Parameter] public string Value { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 表示するエラーメッセージを取得または設定します。
+    /// </summary>
+    [Parameter] public string? ErrorMessage { get; set; }
+
+    /// <summary>
+    /// 決定時のコールバックイベントです（入力された文字列を渡します）。
+    /// </summary>
+    [Parameter] public EventCallback<string> OnSubmitted { get; set; }
+
+    /// <summary>
+    /// キャンセル時のコールバックイベントです。
+    /// </summary>
+    [Parameter] public EventCallback OnCancelled { get; set; }
+
+    /// <summary>
+    /// Enter キー押下時に決定を送信します。
+    /// </summary>
+    private async Task HandleKeyUp(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !string.IsNullOrWhiteSpace(Value))
+        {
+            await SubmitAsync();
+        }
+        else if (e.Key == "Escape")
+        {
+            await CancelAsync();
+        }
+    }
+
+    /// <summary>
+    /// 送信ボタンクリック時のハンドラーです。
+    /// </summary>
+    private async Task SubmitAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(Value))
+        {
+            await OnSubmitted.InvokeAsync(Value.Trim());
+        }
+    }
+
+    /// <summary>
+    /// キャンセルボタンクリック時のハンドラーです。
+    /// </summary>
+    private async Task CancelAsync()
+    {
+        await OnCancelled.InvokeAsync();
+    }
+}
+

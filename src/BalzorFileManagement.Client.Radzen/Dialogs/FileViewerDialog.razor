@@ -1,0 +1,144 @@
+@using BalzorFileManagement.Shared.Models
+@using global::Markdig
+@using global::Radzen
+@using global::Radzen.Blazor
+@inject DialogService DialogService
+@inject IFileApiClient FileApiClient
+@inject IJSRuntime JSRuntime
+
+<div class="d-flex flex-column" style="max-height: 80vh;">
+    <!-- 上部バー（Markdown用モード切り替え & ダウンロードボタン） -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            @if (FileItem?.IsMarkdown == true && !_isLoading && string.IsNullOrEmpty(_errorMessage))
+            {
+                <RadzenSelectBar @bind-Value="_viewMode" TValue="string" Size="ButtonSize.Small">
+                    <Items>
+                        <RadzenSelectBarItem Text="プレビュー" Value="@("preview")" Icon="visibility" />
+                        <RadzenSelectBarItem Text="Raw" Value="@("raw")" Icon="code" />
+                    </Items>
+                </RadzenSelectBar>
+            }
+        </div>
+        <div>
+            @if (FileItem != null && !FileItem.IsDirectory)
+            {
+                <RadzenButton Text="ダウンロード" Icon="download" ButtonStyle="ButtonStyle.Primary" Size="ButtonSize.Small" Click="DownloadFileAsync" Class="me-2" />
+            }
+            <RadzenButton Text="閉じる" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.Small" Click="() => DialogService.Close()" />
+        </div>
+    </div>
+
+    <!-- コンテンツ表示エリア -->
+    <div class="flex-grow-1 overflow-auto p-2 bg-light rounded" style="min-height: 300px; max-height: 65vh;">
+        @if (_isLoading)
+        {
+            <div class="d-flex flex-column align-items-center justify-content-center py-5">
+                <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" Size="ProgressBarCircularSize.Medium" />
+                <p class="text-muted mt-3 mb-0">ファイルを読み込んでいます...</p>
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(_errorMessage))
+        {
+            <RadzenAlert AlertStyle="AlertStyle.Warning" ShowIcon="true" Variant="Variant.Flat">
+                @_errorMessage
+            </RadzenAlert>
+        }
+        else if (FileItem?.IsMarkdown == true)
+        {
+            @if (_viewMode == "preview")
+            {
+                <div class="markdown-body bg-white p-4 rounded shadow-sm border text-start">
+                    @((MarkupString)_markdownHtml)
+                </div>
+            }
+            else
+            {
+                <pre class="bg-white p-3 rounded border font-monospace small text-start" style="white-space: pre-wrap; word-break: break-all;">@_textContent</pre>
+            }
+        }
+        else if (FileItem?.IsImage == true)
+        {
+            <div class="d-flex justify-content-center align-items-center py-2">
+                <img src="@FileApiClient.GetViewUrl(FileItem.RelativePath)" alt="@FileItem.Name" class="img-fluid rounded shadow-sm" style="max-height: 60vh; object-fit: contain;" />
+            </div>
+        }
+        else if (FileItem?.IsText == true)
+        {
+            <pre class="bg-white p-3 rounded border font-monospace small text-start" style="white-space: pre-wrap; word-break: break-all;">@_textContent</pre>
+        }
+        else if (FileItem?.IsPdf == true)
+        {
+            <iframe src="@FileApiClient.GetViewUrl(FileItem.RelativePath)" style="width: 100%; height: 60vh; border: none;" title="@FileItem.Name"></iframe>
+        }
+        else
+        {
+            <div class="text-center py-5 text-muted">
+                <i class="bi bi-file-earmark display-3 d-block mb-3"></i>
+                <p>このファイル形式のプレビューはサポートされていません。</p>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>
+    /// 表示対象のファイル項目です。
+    /// </summary>
+    [Parameter] public FileItemDto? FileItem { get; set; }
+
+    private bool _isLoading = true;
+    private string? _errorMessage;
+    private string? _textContent;
+    private string _markdownHtml = string.Empty;
+    private string _viewMode = "preview";
+
+    private static readonly MarkdownPipeline _markdownPipeline = new MarkdownPipelineBuilder()
+        .UseAdvancedExtensions()
+        .UseEmojiAndSmiley()
+        .Build();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (FileItem == null) return;
+
+        _isLoading = true;
+        _errorMessage = null;
+
+        try
+        {
+            if (FileItem.IsText || FileItem.IsMarkdown)
+            {
+                var textDto = await FileApiClient.GetTextFileContentAsync(FileItem.RelativePath);
+                if (textDto != null)
+                {
+                    _textContent = textDto.Content;
+                    if (FileItem.IsMarkdown)
+                    {
+                        _markdownHtml = Markdown.ToHtml(textDto.Content ?? string.Empty, _markdownPipeline);
+                    }
+                }
+                else
+                {
+                    _errorMessage = "ファイルの取得に失敗しました。";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"エラー: {ex.Message}";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task DownloadFileAsync()
+    {
+        if (FileItem == null) return;
+        var downloadUrl = FileApiClient.GetDownloadUrl(FileItem.RelativePath);
+        await JSRuntime.InvokeVoidAsync("triggerFileDownload", downloadUrl, FileItem.Name);
+    }
+}
+
